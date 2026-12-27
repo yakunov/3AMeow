@@ -1,0 +1,10 @@
+// Нет ли остановок на бегу: настоящий забег с автопилотом в реальном времени, печатает кадры длиннее 60 мс и время загрузки. node tools/hitch.mjs [адрес]
+// Адрес с ?end проверяет только концовку (полминуты), полный забег идёт около двух с половиной минут.
+import puppeteer from 'puppeteer-core';
+import fs from 'node:fs';
+const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(p => fs.existsSync(p)), b = await puppeteer.launch({ executablePath: exe, headless: true, protocolTimeout: 240000, args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--force_high_performance_gpu', '--autoplay-policy=no-user-gesture-required'] });
+try {
+  const p = await b.newPage(); p.on('pageerror', e => { console.log('СБОЙ', e.message); process.exitCode = 1; }); await p.setViewport({ width: 1600, height: 900 }); const t0 = Date.now(); await p.goto(process.argv[2] || 'http://localhost:5178/'); await p.waitForFunction('window.tyg', { timeout: 90000 }); console.log(`загрузка ${((Date.now() - t0) / 1000).toFixed(1)} с`); await new Promise(r => setTimeout(r, 1500));
+  await p.click('#go'); const r = await p.evaluate(() => new Promise(done => { const T = tyg, bad = []; T.run.auto = true; let last = performance.now(), n = 0, sum = 0, slow = 0, cut = 0; const f = now => { const dt = now - last; last = now; n++; sum += dt; if (T.run.over && T.homeT < 0) { if (!T.fin.side) slow += dt; else cut ||= T.fin.t; } if (dt > 60 && n > 2) bad.push(`${dt.toFixed(0)} мс: ${T.homeT >= 0 ? 'дома ' + T.homeT.toFixed(1) : T.run.over ? 'финал ' + T.fin.t.toFixed(2) : T.course.segs[T.run.seg].name + ', время ' + T.run.time.toFixed(1)}`); if (T.homeT > 4.5) done({ bad, mean: sum / n, slow, cut }); else requestAnimationFrame(f); }; requestAnimationFrame(f); }));
+  console.log(`в среднем ${r.mean.toFixed(1)} мс на кадр, замедление длится ${(r.slow / 1000).toFixed(2)} с, длинных кадров ${r.bad.length}`); console.log(r.bad.slice(0, 30).join('\n')); if (r.bad.some(q => parseInt(q) > 150)) process.exitCode = 1;
+} finally { await b.close(); }

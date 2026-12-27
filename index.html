@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>3:AMeow, a night cat run</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23141b38'/><path d='M7 5l6 5h6l6-5v14a9 9 0 0 1-18 0z' fill='%23f08a35'/><circle cx='12' cy='17' r='2.4' fill='%23c8f06a'/><circle cx='20' cy='17' r='2.4' fill='%23c8f06a'/></svg>">
+<link rel="apple-touch-icon" href="./icon.png">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="3:AMeow"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="loading"><b>3:AMeow</b><span id="loadText">Brushing the cat</span></div>
+<div id="dusk"></div>
+<div id="hud" hidden>
+  <div class="time"><b id="hTime">0:00.00</b><span id="hBest"></span></div>
+  <ol id="route"></ol>
+  <div class="food"><b id="hFood">0</b><span>kibble</span></div>
+  <div class="boost"><u id="hBoost"></u></div>
+  <div id="big"></div><div id="note"></div>
+</div>
+<button id="hold" aria-label="Pause" hidden><i></i><i></i></button>
+<main id="menu" class="screen" hidden>
+  <h1>3:AMeow</h1>
+  <button id="go" class="cta">Wake up</button>
+  <p class="best" id="mBest"></p>
+  <p class="keys" id="howKeys"><kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd> steer <kbd>S</kbd> brake <kbd>R</kbd> restart <kbd>Esc</kbd> pause <span id="howFull"><kbd>F</kbd> full screen</span><br>Kibble speeds you up, rails slow you down, jumps are automatic.</p>
+  <p class="keys" id="howTouch" hidden><b><i>←</i> Swipe to steer <i>→</i></b>Flick to dodge, hold your finger down to keep turning.<br>Kibble speeds you up, rails slow you down, jumps are automatic.</p>
+</main>
+<main id="pause" class="screen mid" hidden><h2>Cat on hold</h2><button id="resume" class="cta">Keep running</button><button id="restart">Restart</button><button id="quit">Menu</button></main>
+<main id="results" class="screen" hidden><h2 id="rTitle"></h2><p class="rtime" id="rTime"></p><p class="lead" id="rText"></p><table id="rTable"></table><button id="again" class="cta">Run again</button><button id="toMenu">Menu</button></main>
+<nav id="opts"><button id="oFx" aria-pressed="true">Sound</button><button id="oMus" aria-pressed="true">Music</button><button id="oQ">Graphics: auto</button><button id="oFull">Full screen</button></nav>
+<div id="ask" role="dialog" aria-labelledby="askTitle" hidden>
+  <h2 id="askTitle">Play in full screen?</h2><p id="askText">Hides the browser bars, so the cat gets the whole display.</p><div><button id="askYes" class="cta">Full screen</button><button id="askNo">Not now</button></div>
+</div>
+<div id="rotate" role="alert" hidden>
+  <svg viewBox="0 0 120 120" aria-hidden="true"><g><rect x="37" y="14" width="46" height="92" rx="9"/><path d="M50 53l5 4h10l5-4v12a10 9 0 0 1-20 0z"/></g></svg>
+  <h2>Turn your phone sideways</h2><p>The cat needs room to run. If nothing happens, switch off rotation lock.</p><button id="turn" class="cta" hidden>Turn it for me</button>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
