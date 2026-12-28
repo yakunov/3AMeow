@@ -1,5 +1,6 @@
 // Новогодняя ёлка из настоящих веточек: ствол, ветви мутовками, на них побеги с отдельными иголками. Свет гирлянды считается у каждой иголки от ближайшей лампочки.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { tune, shader, seeded, clamp, lerp, smooth } from './mat.js';
 import { M } from './kit.js';
 
@@ -41,30 +42,75 @@ const ballMat = () => tune(new THREE.MeshStandardMaterial({ metalness: 1, roughn
   else if(vK>2.5){vec4 t=tri(o*3.1,o),t2=tri(o*7.7,o);wn=normalize(wn+(vec3(t.g,t2.r,t2.g)-.5)*1.5);roughnessFactor=.25;}
   float nv=1.-max(dot(wn,normalize(cameraPosition-vW)),0.);glow+=diffuseColor.rgb*vec3(1.,.72,.42)*(.035+.10*pow(nv,3.));` });
 
+// Лёгкая хвоя. Тот же побег с настоящими иголками один раз фотографируется под дюжиной углов к своей оси, а на ёлке вместо 168 треугольников
+// стоит один прямоугольник: он всегда повёрнут к камере вокруг оси побега и показывает снимок с нужного угла. Форма ёлки и места побегов те же.
+const COLS = 4, ANG = 12, VAR = 2, ROWS = ANG * VAR / COLS, WX = 1.7, WL = 3.6, MID = 3.0, uAtlas = { value: null }, wl = th => WL * Math.sin(th) + WX * Math.abs(Math.cos(th));
+export function bakeSprigs(renderer, cell = 512) {
+  const rt = new THREE.WebGLRenderTarget(COLS * cell, ROWS * cell / 2, { samples: 4, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, depthBuffer: true }), cam = new THREE.OrthographicCamera(), sc = new THREE.Scene(), was = renderer.getRenderTarget(), auto = renderer.autoClear, cc = renderer.getClearColor(C(0)), ca = renderer.getClearAlpha();
+  // красный и зелёный - наклон иголки, синий - тон от стебля к кончику, прозрачность - где есть хвоя
+  const mesh = new THREE.Mesh(SPRIG, new THREE.ShaderMaterial({ side: THREE.DoubleSide, vertexShader: 'attribute float aT;varying float vT;varying float vD;varying vec3 vN;void main(){vT=aT;vD=dot(position-vec3(0.,.12,3.),vec3(viewMatrix[0].z,viewMatrix[1].z,viewMatrix[2].z))*.35;vN=mat3(viewMatrix)*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float vT;varying float vD;varying vec3 vN;void main(){vec3 n=normalize(vN);gl_FragColor=vec4(n.xy*.5+.5,vT<0.?0.:(.3+.7*vT)*mix(.45,1.,smoothstep(-1.,.7,n.z+vD)),1.);}' })); mesh.frustumCulled = false; sc.add(mesh);
+  renderer.autoClear = false; renderer.setRenderTarget(rt); renderer.setClearColor(0, 0); renderer.clear();
+  for (let i = 0; i < ANG * VAR; i++) {
+    const th = (i % ANG + 0.5) / ANG * Math.PI, ph = i < ANG ? 0.5 : 2.2, v = V(Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), Math.cos(th)), x = V().crossVectors(V(0, 0, 1), v).normalize(), y = V().crossVectors(v, x), h = wl(th);
+    cam.matrixAutoUpdate = false; cam.matrix.makeBasis(y, x.clone().negate(), v).setPosition(V(0, 0.12, MID).addScaledVector(v, 10)); cam.matrixWorldNeedsUpdate = true; Object.assign(cam, { left: -h, right: h, top: WX, bottom: -WX, near: 0.1, far: 20 }); cam.updateProjectionMatrix();
+    rt.viewport.set(i % COLS * cell, Math.floor(i / COLS) * cell / 2, cell, cell / 2); renderer.setRenderTarget(rt); renderer.render(sc, cam);
+  }
+  renderer.setRenderTarget(was); renderer.autoClear = auto; renderer.setClearColor(cc, ca); mesh.material.dispose(); uAtlas.value?.dispose(); uAtlas.value = rt.texture;
+}
+const cardMat = lite => {
+  const mat = tune(lite ? new THREE.MeshLambertMaterial() : new THREE.MeshStandardMaterial({ roughness: 0.62, envMapIntensity: 0.5, alphaToCoverage: true }), { key: 'fircard' + (lite ? 'L' : ''), uniforms: { uAtlas, uLit, uFloor },
+    vpars: `attribute vec4 aP;attribute vec4 aA;attribute vec4 aCol;attribute vec4 aB;attribute vec3 aBc;attribute vec3 aGl;uniform float uFloor;varying vec2 vUv2;varying vec2 vR;varying vec4 vCol;varying vec3 vOu;varying vec3 vB;varying vec3 vBc;varying vec3 vGl;${TWK}
+      vec3 crush(vec3 q,float z){if(uFloor>-90.){float d=q.y-uFloor-6.;if(d<0.){q.y=uFloor+6.*exp(d/6.);q.z+=sign(q.z-z)*min(-d,30.)*.28;}}return q;}`,
+    pars: 'uniform sampler2D uAtlas;varying vec2 vUv2;varying vec2 vR;varying vec4 vCol;varying vec3 vOu;varying vec3 vB;varying vec3 vBc;varying vec3 vGl;vec3 cardN;float cardT;',
+    body: `vec3 bn=vec3(vR.x*cardN.x+vR.y*cardN.y,-vR.y*cardN.x+vR.x*cardN.y,cardN.z);wn=normalize((vec4(bn,0.)*viewMatrix).xyz*.75+vOu);float ao=vCol.a,st=smoothstep(.10,.22,cardT);vec3 ba=mix(vec3(.10,.055,.03),vCol.rgb*mix(.72,1.75,(cardT-.3)/.7),st);diffuseColor.rgb=ba*mix(.30,1.,ao)${lite ? "*1.35" : ""};gAO=mix(.25,1.,ao);
+      vec3 rel=vB+wn*.5;glow+=(ba+vec3(.012,.010,.006))*(vBc/(1.+dot(rel,rel)*.75)+vGl);float nv=1.-abs(dot(wn,normalize(cameraPosition-vW)));glow+=ba*vec3(.10,.14,.17)*nv*nv*ao;` });
+  const prev = mat.onBeforeCompile; mat.onBeforeCompile = (s, r) => { prev(s, r);
+    s.vertexShader = s.vertexShader.replace('#include <project_vertex>', `
+      vec3 o=(modelMatrix*vec4(0.,0.,0.,1.)).xyz,tu=normalize(modelMatrix[1].xyz),c0=(modelMatrix*vec4(aP.xyz,1.)).xyz,ax=mat3(modelMatrix)*aA.xyz*${MID.toFixed(1)}*aP.w,A=crush(c0-ax,o.z),B=crush(c0+ax,o.z),c=(A+B)*.5;
+      vec3 a=(B-A)/max(length(B-A),1e-3),v=normalize(cameraPosition-c);float ct=dot(a,v),h=fract(dot(aP.xyz,vec3(3.17,5.31,7.73))),th=acos(clamp(ct,-1.,1.));
+      float fr=min(floor(max(th/3.14159265*${ANG}.+(h-.5)*.6,0.)),${ANG - 1}.),tf=(fr+.5)/${ANG}.*3.14159265,hl=${WL}*sin(tf)+${WX}*abs(cos(tf)),id=fr+(fract(h*7.)<.5?0.:${ANG}.);
+      vec3 x=normalize(cross(a,v)+vec3(1e-4,0.,0.)),y=cross(v,x);vec2 k=position.xy;
+      // дальняя сторона ёлки закрыта ближней: эти побеги не рисуем
+      vec3 rc=c-o;rc-=tu*dot(rc,tu);vec3 vf=normalize(v-tu*dot(v,tu)+1e-4);float bk=dot(rc,vf),lt=length(rc-vf*bk);float show=aA.w>0.&&uFloor<-90.&&bk<-.25*aA.w&&lt<.55*aA.w?0.:1.;
+      vec3 w=c+(y*k.x*hl-x*k.y*${WX})*aP.w*show;w+=normalize(cameraPosition-w)*clamp(k.x*hl*ct/max(sqrt(max(1.-ct*ct,0.)),.35),-3.,3.)*aP.w*show;
+      vUv2=(vec2(mod(id,${COLS}.),floor(id/${COLS}.))+k*.5+.5)/vec2(${COLS}.,${ROWS}.);vec3 vy=mat3(viewMatrix)*y;vR=normalize(vy.xy+1e-5);
+      vCol=vec4(aCol.rgb,abs(aCol.a));vB=w-(modelMatrix*vec4(aB.xyz,1.)).xyz;vBc=aBc*twk(aB.w)*9.;vGl=aGl*uLit;vOu=mat3(modelMatrix)*normalize(vec3(aP.x,length(aP.xz)*.45,aP.z)+1e-4)*.7*step(0.,aCol.a);
+      vec4 mvPosition=viewMatrix*vec4(w,1.);gl_Position=projectionMatrix*mvPosition;`).replace('#include <worldpos_vertex>', 'vec4 worldPosition=vec4(w,1.);');
+    s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `{vec2 sz=vec2(textureSize(uAtlas,0)),dx=dFdx(vUv2*sz),dy=dFdy(vUv2*sz);float lod=clamp(.5*log2(max(dot(dx,dx),dot(dy,dy))),0.,4.);vec4 q=textureLod(uAtlas,vUv2,lod);float al=q.a;
+      #ifdef ALPHA_TO_COVERAGE
+      al=mix(clamp((al-.5)/max(fwidth(al),1e-3)+.5,0.,1.),clamp(al*1.12-.06,0.,1.),clamp(lod-.3,0.,1.));if(al<.04)discard;diffuseColor.a=al;
+      #else
+      if(al<.46-lod*.04)discard;
+      #endif
+      q.rgb/=max(q.a,.004);cardT=q.b;vec2 n2=q.rg*2.-1.;cardN=vec3(n2,sqrt(max(1.-dot(n2,n2),0.)));}`); };
+  return mat;
+};
+
 // набор для хвойного убранства: ёлка, гирлянда на камине. Сначала складываем, потом finish() собирает всё в несколько вызовов
 export class Fir {
   constructor(seed = 5) { this.rnd = seeded(seed); this.sprigs = []; this.bulbs = []; this.balls = []; this.beads = []; this.wires = []; this.root = new THREE.Group(); }
   sprig(p, dir, s = 1, ao = 1, up = UP) { const z = dir.clone().normalize(), x = V().crossVectors(up, z).normalize(), y = V().crossVectors(z, x); this.sprigs.push({ p: p.clone(), q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), (this.rnd() - 0.5) * 1.1)), s, ao }); }
   bulb(p, color, phase = 0, s = 1) { this.bulbs.push({ p: p.clone(), c: C(color), ph: phase, s }); }
   ball(p, r, color, kind = 0) { this.balls.push({ p: p.clone(), r, c: C(color), k: kind }); }
-  finish(volume = true) {
+  finish(volume = true, card = false) {
     const m4 = new THREE.Matrix4(), S = this.sprigs, r = this.rnd, inst = (g, mat, n, cast) => { const m = new THREE.InstancedMesh(g, mat, n); m.castShadow = cast; m.receiveShadow = true; this.root.add(m); return m; }, attr = (g, k, a, s) => g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(a), s));
     // хвоя
-    const g = SPRIG.clone(), col = [], B = [], Bc = [], Gl = [], c = C(0), near = this.bulbs; this.needles = inst(g, needleMat(), S.length, false);
+    const g = card ? new THREE.InstancedBufferGeometry() : SPRIG.clone(), col = [], B = [], Bc = [], Gl = [], P = [], A = [], c = C(0), near = this.bulbs; this.card = card;
+    if (card) { S.sort((a, b) => b.ao - a.ao); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.instanceCount = S.length; this.mats = [cardMat(false), cardMat(true)]; this.needles = new THREE.Mesh(g, this.mats[0]); this.needles.receiveShadow = true; this.root.add(this.needles); } else this.needles = inst(g, needleMat(), S.length, false);
     S.forEach((s, i) => {
-      this.needles.setMatrixAt(i, m4.compose(s.p, s.q, V(s.s, s.s, s.s))); c.setRGB(0.028, 0.105, 0.046).lerp(C(0x3f8a4a), 0.10 + 0.30 * s.ao * r()).offsetHSL((r() - 0.5) * 0.035, 0, (r() - 0.5) * 0.02); col.push(c.r, c.g, c.b, volume ? s.ao : -s.ao);
+      if (card) { const d = V(0, 0, 1).applyQuaternion(s.q), q = V(0, 0.12, MID).multiplyScalar(s.s).applyQuaternion(s.q).add(s.p); P.push(q.x, q.y, q.z, s.s); A.push(d.x, d.y, d.z, this.env ? this.env(s.p.y) : 0); } else this.needles.setMatrixAt(i, m4.compose(s.p, s.q, V(s.s, s.s, s.s))); c.setRGB(0.028, 0.105, 0.046).lerp(C(0x3f8a4a), 0.10 + 0.30 * s.ao * r()).offsetHSL((r() - 0.5) * 0.035, 0, (r() - 0.5) * 0.02); col.push(c.r, c.g, c.b, volume ? s.ao : -s.ao);
       const mid = V(0, 0, 2.6 * s.s).applyQuaternion(s.q).add(s.p); let best = null, bd = 1e9; const gl = [0, 0, 0]; for (const b of near) { const d = b.p.distanceToSquared(mid); if (d > 420) continue; if (d < bd) { bd = d; best = b; } const k = 0.62 / (1 + d * 0.09); gl[0] += b.c.r * k; gl[1] += b.c.g * k; gl[2] += b.c.b * k; } const o = mix(0.25, 1, s.ao); Gl.push(gl[0] * o, gl[1] * o, gl[2] * o); B.push(...(best ? best.p.toArray() : [0, -999, 0]), best ? best.ph : 0); Bc.push(...(best ? best.c.toArray() : [0, 0, 0]));
-    }); attr(g, 'aCol', col, 4); attr(g, 'aB', B, 4); attr(g, 'aBc', Bc, 3); attr(g, 'aGl', Gl, 3);
+    }); attr(g, 'aCol', col, 4); attr(g, 'aB', B, 4); attr(g, 'aBc', Bc, 3); attr(g, 'aGl', Gl, 3); if (card) { attr(g, 'aP', P, 4); attr(g, 'aA', A, 4); g.boundingSphere = new THREE.Box3().setFromPoints(S.map(s => s.p)).expandByScalar(7).getBoundingSphere(new THREE.Sphere()); }
     // лампочки: капля в патроне
-    if (near.length) { const bg = new THREE.LatheGeometry([[0, 0.95], [0.10, 0.86], [0.21, 0.62], [0.27, 0.36], [0.24, 0.12], [0.15, 0]].map(p => new THREE.Vector2(...p)), 12), bs = inst(bg, bulbMat(), near.length, false), sk = inst(new THREE.CylinderGeometry(0.15, 0.13, 0.42, 8).translate(0, -0.2, 0), new THREE.MeshStandardMaterial({ color: 0x123a22, roughness: 0.5 }), near.length, false), bc = []; near.forEach((b, i) => { const q = new THREE.Quaternion().setFromUnitVectors(UP, b.d ||= V(r() - 0.5, 0.9, r() - 0.5).normalize()); m4.compose(b.p, q, V(b.s, b.s, b.s)); bs.setMatrixAt(i, m4); sk.setMatrixAt(i, m4); bc.push(b.c.r, b.c.g, b.c.b, b.ph); }); attr(bg, 'aB', bc, 4); this.light = bs; }
+    if (near.length) { const bg = new THREE.LatheGeometry([[0, 0.95], [0.10, 0.86], [0.21, 0.62], [0.27, 0.36], [0.24, 0.12], [0.15, 0]].map(p => new THREE.Vector2(...p)), 8), bs = inst(bg, bulbMat(), near.length, false), sk = inst(new THREE.CylinderGeometry(0.15, 0.13, 0.42, 6).translate(0, -0.2, 0), new THREE.MeshStandardMaterial({ color: 0x123a22, roughness: 0.5 }), near.length, false), bc = []; near.forEach((b, i) => { const q = new THREE.Quaternion().setFromUnitVectors(UP, b.d ||= V(r() - 0.5, 0.9, r() - 0.5).normalize()); m4.compose(b.p, q, V(b.s, b.s, b.s)); bs.setMatrixAt(i, m4); sk.setMatrixAt(i, m4); bc.push(b.c.r, b.c.g, b.c.b, b.ph); }); attr(bg, 'aB', bc, 4); this.light = bs; }
     // шары с колпачком и петелькой
-    if (this.balls.length) { const n = this.balls.length, bg = new THREE.SphereGeometry(1, 40, 28), bm = this.bauble = ballMat(), bs = inst(bg, bm, n, false), cg = new THREE.LatheGeometry([[0.30, 0.93], [0.31, 1.13], [0.24, 1.19], [0.05, 1.21], [0.04, 1.3]].map(p => new THREE.Vector2(...p)), 16), cap = this.capM = new THREE.MeshStandardMaterial({ color: 0xe8b45a, metalness: 1, roughness: 0.28 }), cs = inst(cg, cap, n, false), rs = inst(new THREE.TorusGeometry(0.13, 0.028, 6, 16).translate(0, 1.4, 0), cap, n, false), k = []; this.balls.forEach((b, i) => { m4.compose(b.p, new THREE.Quaternion().setFromEuler(new THREE.Euler((r() - 0.5) * 0.16, r() * TAU, (r() - 0.5) * 0.16)), V(b.r, b.r, b.r)); for (const q of [bs, cs, rs]) q.setMatrixAt(i, m4); bs.setColorAt(i, b.c); k.push(b.k); }); attr(bg, 'aK', k, 1); this.ballParts = [bs, cs, rs]; }
-    if (this.beads.length) { const bs = inst(new THREE.SphereGeometry(0.30, 10, 8), this.beadM = new THREE.MeshStandardMaterial({ color: 0xffc45a, metalness: 1, roughness: 0.2, emissive: 0x3a1c04 }), this.beads.length, false); this.beads.forEach((p, i) => bs.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z))); }
-    for (const [pts, rad, c] of this.wires) { const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 3, rad, 5), new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 })); this.root.add(m); }
+    if (this.balls.length) { const n = this.balls.length, bg = new THREE.SphereGeometry(1, 28, 18), bm = this.bauble = ballMat(), bs = inst(bg, bm, n, false), cg = new THREE.LatheGeometry([[0.30, 0.93], [0.31, 1.13], [0.24, 1.19], [0.05, 1.21], [0.04, 1.3]].map(p => new THREE.Vector2(...p)), 12), cap = this.capM = new THREE.MeshStandardMaterial({ color: 0xe8b45a, metalness: 1, roughness: 0.28 }), cs = inst(cg, cap, n, false), rs = inst(new THREE.TorusGeometry(0.13, 0.028, 4, 10).translate(0, 1.4, 0), cap, n, false), k = []; this.balls.forEach((b, i) => { m4.compose(b.p, new THREE.Quaternion().setFromEuler(new THREE.Euler((r() - 0.5) * 0.16, r() * TAU, (r() - 0.5) * 0.16)), V(b.r, b.r, b.r)); for (const q of [bs, cs, rs]) q.setMatrixAt(i, m4); bs.setColorAt(i, b.c); k.push(b.k); }); attr(bg, 'aK', k, 1); this.ballParts = [bs, cs, rs]; }
+    if (this.beads.length) { const bs = inst(new THREE.SphereGeometry(0.30, 8, 6), this.beadM = new THREE.MeshStandardMaterial({ color: 0xffc45a, metalness: 1, roughness: 0.2, emissive: 0x3a1c04 }), this.beads.length, false); this.beads.forEach((p, i) => bs.setMatrixAt(i, m4.makeTranslation(p.x, p.y, p.z))); }
+    if (this.wires.length) { const m = new THREE.Mesh(mergeGeometries(this.wires.map(([pts, rad, c]) => { const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length > 2 ? pts.length * 3 : 1, rad, 4), k = C(c); g.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => [k.r, k.g, k.b]).flat(), 3)); return g; })), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })); this.root.add(m); }
     this.root.traverse(o => { if (o.isInstancedMesh) o.computeBoundingSphere(); }); return this.root;
   }
   // доля иголок: меньше иголок - каждая толще, густота на глаз та же
-  detail(k) { const u = this.needles.geometry.userData; this.needles.geometry.setDrawRange(0, u.stem + Math.floor(u.needles * k) * 3); uWide.value = 1 / Math.sqrt(k); }
+  detail(k) { if (this.card) { const low = k < 0.4; this.needles.material = this.mats[+low]; this.needles.geometry.instanceCount = Math.round(this.sprigs.length * (low ? 0.85 : 1)); return; } const u = this.needles.geometry.userData; this.needles.geometry.setDrawRange(0, u.stem + Math.floor(u.needles * k) * 3); uWide.value = 1 / Math.sqrt(k); }
   reflect(env, k = 1.25) { for (const m of [this.bauble, this.capM, this.beadM]) if (m) { m.envMap = env; m.envMapIntensity = k; m.needsUpdate = true; } }
 }
 const mix = lerp;
@@ -107,5 +153,5 @@ export function buildTree(wood, { H = 98, R = 38, seed = 5 } = {}) {
   });
   // звезда: гранёная, светится изнутри
   b.use(M.metal, 0xe8b45a, 0.3); b.cyl(0, H - 6.4, 0, 0.75, 0.55, 3.2, 14); const st = new THREE.BufferGeometry(), P = [], q = 5.4; for (let k = 0; k < 10; k++) for (const z of [1, -1]) { const A = a => { const rr = a % 2 ? q * 0.44 : q, an = a / 10 * TAU; return [Math.sin(an) * rr, Math.cos(an) * rr, 0]; }, u = A(k), v = A(k + 1); P.push(0, 0, z * 1.7, ...(z > 0 ? [...v, ...u] : [...u, ...v])); } st.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); st.computeVertexNormals();
-  const root = F.finish(), star = new THREE.Mesh(st, tune(new THREE.MeshStandardMaterial({ color: 0xffb93a, metalness: 0.9, roughness: 0.22 }), { key: 'star', uniforms: { uLit }, pars: 'uniform float uLit;', body: 'float e=length(vO.xy)/5.4;glow+=uLit*vec3(1.,.50,.12)*(1.15+.18*sin(uTime*1.7))*mix(2.1,.55,e)*(.55+.45*abs(dot(vNo,vec3(.3,.5,.8))));' })); star.position.y = H + 0.6; root.add(star); F.star = star; F.H = H; F.env = env; F.uLit = uLit; F.uFloor = uFloor; return F;
+  F.env = env; const root = F.finish(true, true), star = new THREE.Mesh(st, tune(new THREE.MeshStandardMaterial({ color: 0xffb93a, metalness: 0.9, roughness: 0.22 }), { key: 'star', uniforms: { uLit }, pars: 'uniform float uLit;', body: 'float e=length(vO.xy)/5.4;glow+=uLit*vec3(1.,.50,.12)*(1.15+.18*sin(uTime*1.7))*mix(2.1,.55,e)*(.55+.45*abs(dot(vNo,vec3(.3,.5,.8))));' })); star.position.y = H + 0.6; root.add(star); F.star = star; F.H = H; F.uLit = uLit; F.uFloor = uFloor; return F;
 }
