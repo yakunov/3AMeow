@@ -48,11 +48,11 @@ export class Builder {
   // плоская фигура толщиной d: контур [[x,y]...] в плоскости xy
   slab(pts, d, bev = 0.1, holes = []) { const s = new THREE.Shape(pts.map(p => new THREE.Vector2(...p))); for (const h of holes) s.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(...p)))); const g = new THREE.ExtrudeGeometry(s, { depth: d - bev * 2, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev, bevelSegments: 2, curveSegments: 10 }); g.translate(0, 0, -d / 2 + bev); return this.geo(g); }
   // та же сетка кусками по клеткам: буферы вершин общие, индексы и границы свои, поэтому невидимое не рисуется
-  chunks(mat, o = {}, cell = 72) {
+  chunks(mat, o = {}, cell = 72, own = null) {      // own(x, z) - треугольники, которые идут отдельным куском .own
     const whole = this.build(mat, o), g0 = whole.geometry, P = this.p, I = this.i, cells = new Map(), out = new THREE.Group();
-    for (let i = 0; i < I.length; i += 3) { const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3, k = Math.floor((P[a] + P[b] + P[c]) / 3 / cell) * 1000 + Math.floor((P[a + 2] + P[b + 2] + P[c + 2]) / 3 / cell); let q = cells.get(k); if (!q) cells.set(k, q = []); q.push(I[i], I[i + 1], I[i + 2]); }
+    for (let i = 0; i < I.length; i += 3) { const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3, x = (P[a] + P[b] + P[c]) / 3, z = (P[a + 2] + P[b + 2] + P[c + 2]) / 3, k = own?.(x, z) ? 'own' : Math.floor(x / cell) * 1000 + Math.floor(z / cell); let q = cells.get(k); if (!q) cells.set(k, q = []); q.push(I[i], I[i + 1], I[i + 2]); }
     const box = new THREE.Box3(), v = new THREE.Vector3();
-    for (const q of cells.values()) { const g = new THREE.BufferGeometry(); for (const n in g0.attributes) g.setAttribute(n, g0.attributes[n]); g.setIndex(q); box.makeEmpty(); for (const i of q) box.expandByPoint(v.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])); g.boundingBox = box.clone(); g.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); const m = new THREE.Mesh(g, mat); m.castShadow = whole.castShadow; m.receiveShadow = whole.receiveShadow; out.add(m); }
+    for (const [k, q] of cells) { const g = new THREE.BufferGeometry(); for (const n in g0.attributes) g.setAttribute(n, g0.attributes[n]); g.setIndex(q); box.makeEmpty(); for (const i of q) box.expandByPoint(v.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])); g.boundingBox = box.clone(); g.boundingSphere = box.getBoundingSphere(new THREE.Sphere()); const m = new THREE.Mesh(g, mat); m.castShadow = whole.castShadow; m.receiveShadow = whole.receiveShadow; m.own = k === 'own'; out.add(m); }
     return out;
   }
   build(mat, { cast = true, receive = true } = {}) {
